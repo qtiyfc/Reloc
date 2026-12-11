@@ -1,0 +1,65 @@
+name: Build Reloc IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-reloc-ipa:
+    # 构建真机架构（arm64 / iphoneos）的未签名 IPA。
+    # 产物安装到真机前，仍需用你自己的证书签名。
+    runs-on: macos-15
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build Reloc for iOS device (unsigned)
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project Reloc.xcodeproj \
+            -target Reloc \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath "$GITHUB_WORKSPACE/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Verify binary architecture
+        run: |
+          APP="$(find "$GITHUB_WORKSPACE/DerivedData/Build/Products" -type d -name 'Reloc.app' -path '*Release-iphoneos*' | head -n 1)"
+          echo "APP=$APP"
+          lipo -info "$APP/Reloc" || true
+
+      - name: Package IPA
+        run: |
+          set -euo pipefail
+          APP="$(find "$GITHUB_WORKSPACE/DerivedData/Build/Products" -type d -name 'Reloc.app' -path '*Release-iphoneos*' | head -n 1)"
+          if [ -z "$APP" ]; then
+            echo "Reloc.app not found" >&2
+            find "$GITHUB_WORKSPACE/DerivedData/Build/Products" -maxdepth 4 -type d | head -60 >&2
+            exit 1
+          fi
+          rm -rf Payload Reloc-unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP" Payload/Reloc.app
+          zip -qry Reloc-unsigned.ipa Payload
+          ls -lh Reloc-unsigned.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Reloc-unsigned-ipa
+          path: Reloc-unsigned.ipa
+          if-no-files-found: error
